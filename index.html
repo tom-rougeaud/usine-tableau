@@ -100,6 +100,25 @@
   .msg .boutons { margin-top: 6px; }
   .msg .boutons .mini { margin: 0 6px 0 0; }
   .vide { color: var(--discret); font-size: .9rem; }
+  /* ---- Notions traitées et accordéons ---- */
+  .traitees { max-width: 1100px; margin: 12px auto 0; padding: 0 16px; }
+  .traitees h2 { font-size: 1.05rem; margin: 0 0 8px; display: flex; gap: 8px; align-items: center; }
+  .carte-t { border-left: 5px solid var(--attente); }
+  .carte-t.fini { border-left-color: var(--ok); }
+  .carte-t.attend { border-left-color: var(--or); }
+  .carte-t .niv { font-size: .75rem; color: var(--discret); }
+  .icones { font-size: .95rem; letter-spacing: 2px; margin-top: 4px; }
+  .icones .off { opacity: .25; filter: grayscale(1); }
+  details.niveau > summary, details.chapitre > summary { cursor: pointer; list-style: none; }
+  details.niveau > summary::-webkit-details-marker, details.chapitre > summary::-webkit-details-marker { display: none; }
+  details.niveau > summary h2::before, details.chapitre > summary h3::before { content: "▸ "; display: inline-block; transition: transform .15s; }
+  details[open].niveau > summary h2::before, details[open].chapitre > summary h3::before { content: "▾ "; }
+  details.niveau > summary:focus-visible, details.chapitre > summary:focus-visible { outline: 2px solid var(--accent); border-radius: 8px; }
+  .niveau { background: var(--carte); border-radius: var(--rayon); padding: 10px 12px; }
+  .niveau > summary h2 { margin: 0 0 6px; }
+  .chapitre { background: #223146 !important; }
+  .chapitre h3 { display: inline; }
+  .chapitre .nb { font-size: .8rem; color: var(--discret); margin-left: 6px; }
   .pied { text-align: center; color: var(--discret); font-size: .8rem; padding: 0 16px 24px; }
   /* ---- Connexion et boutons ---- */
   [hidden] { display: none !important; }
@@ -174,6 +193,12 @@
 
 <p class="actions"><button type="button" class="mini" id="btn-pause">⏯ Pause / reprise</button> <button type="button" class="mini" id="btn-deco">Se déconnecter</button></p>
 
+<section class="traitees" aria-labelledby="titre-traitees">
+  <h2 id="titre-traitees">✅ Notions traitées <span class="puce" id="nb-traitees">0</span></h2>
+  <div class="notions" id="liste-traitees"></div>
+  <p class="actions"><button type="button" class="mini" id="btn-plus-traitees" hidden>Tout afficher</button></p>
+</section>
+
 <section class="village" aria-label="Le village de l’usine">
   <div class="infos" id="infos"></div>
   <div class="stations" id="stations"></div>
@@ -220,6 +245,7 @@ let DONNEES = null;
 let DISPO = new Set();
 /* Messages des agents pour Tom (les plus récents d’abord). */
 let NOTIFS = [];
+let montrerLus = false;
 /* Dates de dernier changement des étapes (pour l’historique de chaque agent). */
 let MAJ = {};
 
@@ -433,6 +459,7 @@ function demarrer() {
   document.getElementById("btn-deco").addEventListener("click", () => deconnecter(""));
   document.getElementById("btn-pause").addEventListener("click", basculerPause);
   document.getElementById("btn-tout-lu").addEventListener("click", () => marquerLu(null));
+  document.getElementById("btn-plus-traitees").addEventListener("click", () => { toutTraitees = !toutTraitees; afficherTraitees(); });
   session = lireSession();
   if (session) actualiser();
   setInterval(actualiser, 30000);
@@ -490,10 +517,63 @@ function construireFiltres() {
   });
 }
 
-/* Affiche les niveaux, les chapitres et les notions selon le filtre. */
+/* Accordéons ouverts : on s’en souvient pour ne pas les refermer à l’actualisation (toutes les 30 s). */
+const OUVERTS = new Set();
+let toutTraitees = false;
+
+/* Icônes des contenus disponibles pour une notion (grisées s’il n’y en a pas). */
+function iconesContenus(id) {
+  const liste = [["texte", "📝", "Texte"], ["plan", "🎬", "Plan"], ["controle", "🔍", "Contrôle"], ["voix", "🔊", "Voix"], ["video", "🎞️", "Vidéo"]];
+  return liste.map(([t, i, nom]) => `<span class="${DISPO.has(id + "|" + t) ? "" : "off"}" title="${nom}">${i}</span>`).join("");
+}
+
+/* Crée le bouton-carte d’une notion (pastilles d’étapes + icônes). */
+function carteNotion(n, avecNiveau) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "notion" + (avecNiveau ? " carte-t" : "");
+  const e = DONNEES.etats[n.id];
+  if (avecNiveau) {
+    if (e.validation === "fait") b.classList.add("fini");
+    else if (DONNEES.etapes.some(s => e[s] === "en-attente")) b.classList.add("attend");
+  }
+  b.innerHTML = (avecNiveau ? `<div class="niv"></div>` : "") + `<div class="nom"></div><div class="pastilles"></div><div class="icones">${iconesContenus(n.id)}</div>`;
+  b.querySelector(".nom").textContent = n.notion;            /* textContent : pas de HTML venu de la base */
+  if (avecNiveau) b.querySelector(".niv").textContent = n.niveau;
+  const pastilles = b.querySelector(".pastilles");
+  DONNEES.etapes.forEach(s => {
+    const p = document.createElement("span");
+    const v = e[s];
+    p.className = "pastille" + (v && v !== "a-faire" ? " " + (v === "fait" ? "fait" : v) : "");
+    p.title = LIBELLES[s];
+    pastilles.appendChild(p);
+  });
+  b.addEventListener("click", () => ouvrirDetail(n));
+  return b;
+}
+
+/* Notions déjà touchées (au moins une étape commencée ou un contenu), la plus récente d’abord. */
+function afficherTraitees() {
+  const touchees = DONNEES.notions.filter(n =>
+    DONNEES.etapes.some(s => DONNEES.etats[n.id][s] !== "a-faire") ||
+    ["texte", "plan", "controle", "voix", "video"].some(t => DISPO.has(n.id + "|" + t)));
+  const dernier = n => DONNEES.etapes.reduce((m, s) => { const d = MAJ[n.id + "|" + s] || ""; return d > m ? d : m; }, "");
+  touchees.sort((a, b) => dernier(b).localeCompare(dernier(a)));
+  document.getElementById("nb-traitees").textContent = touchees.length;
+  const zone = document.getElementById("liste-traitees");
+  zone.innerHTML = "";
+  if (!touchees.length) zone.innerHTML = `<p class="vide">Aucune notion traitée pour l’instant.</p>`;
+  touchees.slice(0, toutTraitees ? 500 : 12).forEach(n => zone.appendChild(carteNotion(n, true)));
+  const btn = document.getElementById("btn-plus-traitees");
+  btn.hidden = touchees.length <= 12;
+  btn.textContent = toutTraitees ? "Réduire la liste" : "Tout afficher (" + touchees.length + ")";
+}
+
+/* Affiche les niveaux (accordéons), leurs chapitres (accordéons) et les notions selon le filtre. */
 function afficher() {
   niveaux = [...new Set(DONNEES.notions.map(n => n.niveau))];
   construireFiltres();
+  afficherTraitees();
   const zone = document.getElementById("carte-niveaux");
   zone.innerHTML = "";
   niveaux.filter(n => filtre === "tous" || filtre === n).forEach(niv => {
@@ -502,40 +582,34 @@ function afficher() {
     const faitesNiv = notionsNiv.reduce((s, n) => s + etapesFaites(n.id), 0);
     const pct = etapesNiv ? Math.round(100 * faitesNiv / etapesNiv) : 0;
 
-    const bloc = document.createElement("section");
+    const bloc = document.createElement("details");
     bloc.className = "niveau";
-    bloc.innerHTML =
-      `<h2>${niv} · ${notionsNiv.length} notions</h2>` +
-      `<div class="barre" aria-label="Avancement ${pct} %"><div style="width:${pct}%"></div></div>` +
-      `<p class="xp">${faitesNiv} point(s) sur ${etapesNiv}</p>`;
+    bloc.open = OUVERTS.has(niv) || filtre === niv;
+    bloc.addEventListener("toggle", () => { bloc.open ? OUVERTS.add(niv) : OUVERTS.delete(niv); });
+    const resume = document.createElement("summary");
+    resume.innerHTML = `<h2></h2><div class="barre" aria-label="Avancement ${pct} %"><div style="width:${pct}%"></div></div><p class="xp"></p>`;
+    resume.querySelector("h2").textContent = niv + " · " + notionsNiv.length + " notions";
+    resume.querySelector(".xp").textContent = faitesNiv + " point(s) sur " + etapesNiv + " · " + pct + " %";
+    bloc.appendChild(resume);
 
-    /* Regroupe les notions de ce niveau par chapitre. */
+    /* Regroupe les notions de ce niveau par chapitre (accordéon). */
     const chapitres = [...new Set(notionsNiv.map(n => n.chapitre))].sort((a, b) => a - b);
     chapitres.forEach(c => {
       const liste = notionsNiv.filter(n => n.chapitre === c);
-      const carte = document.createElement("div");
+      const cle = niv + "|" + c;
+      const carte = document.createElement("details");
       carte.className = "chapitre";
-      carte.innerHTML = `<h3>Chapitre ${c} · ${liste[0].titre_chapitre}</h3>`;
+      carte.open = OUVERTS.has(cle);
+      carte.addEventListener("toggle", () => { carte.open ? OUVERTS.add(cle) : OUVERTS.delete(cle); });
+      const faitesCh = liste.filter(n => DONNEES.etats[n.id].validation === "fait").length;
+      const sm = document.createElement("summary");
+      sm.innerHTML = `<h3></h3><span class="nb"></span>`;
+      sm.querySelector("h3").textContent = "Chapitre " + c + " · " + liste[0].titre_chapitre;
+      sm.querySelector(".nb").textContent = liste.length + " notions · " + faitesCh + " validée(s)";
+      carte.appendChild(sm);
       const grille = document.createElement("div");
       grille.className = "notions";
-      liste.forEach(n => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "notion";
-        const nb = ["texte", "plan", "controle", "voix", "video"].filter(t => DISPO.has(n.id + "|" + t)).length;
-        b.innerHTML = `<div class="nom">${n.notion}</div><div class="pastilles"></div>` +
-          (nb ? `<div class="lisible">📄 ${nb} contenu(s) à lire</div>` : "");
-        const pastilles = b.querySelector(".pastilles");
-        DONNEES.etapes.forEach(s => {
-          const p = document.createElement("span");
-          const v = DONNEES.etats[n.id][s];
-          p.className = "pastille" + (v && v !== "a-faire" ? " " + (v === "fait" ? "fait" : v) : "");
-          p.title = LIBELLES[s];
-          pastilles.appendChild(p);
-        });
-        b.addEventListener("click", () => ouvrirDetail(n));
-        grille.appendChild(b);
-      });
+      liste.forEach(n => grille.appendChild(carteNotion(n, false)));
       carte.appendChild(grille);
       bloc.appendChild(carte);
     });
@@ -553,8 +627,16 @@ function afficherMessages() {
   document.getElementById("btn-tout-lu").hidden = nonLus === 0;
   document.title = (nonLus ? "(" + nonLus + ") " : "") + "Usine à vidéos · Tableau de bord";
   zone.innerHTML = "";
-  if (!NOTIFS.length) { zone.innerHTML = `<p class="vide">Aucun message pour l’instant.</p>`; return; }
-  NOTIFS.forEach(m => {
+  const visibles = NOTIFS.filter(m => !m.lu || montrerLus);
+  const nbLus = NOTIFS.length - nonLus;
+  if (!visibles.length) zone.innerHTML = `<p class="vide">Aucun message non lu.</p>`;
+  if (nbLus) {
+    const b = document.createElement("button"); b.type = "button"; b.className = "mini";
+    b.textContent = montrerLus ? "Masquer les messages lus" : "Afficher les messages lus (" + nbLus + ")";
+    b.addEventListener("click", () => { montrerLus = !montrerLus; afficherMessages(); });
+    zone.appendChild(b);
+  }
+  visibles.forEach(m => {
     const d = document.createElement("div");
     d.className = "msg " + m.niveau + (m.lu ? " lu" : "");
     /* textContent : jamais de HTML venu de la base. */
