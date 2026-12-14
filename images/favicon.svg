@@ -1,0 +1,10 @@
+<!-- Favicon « Usine à vidéos » — conçue par Tom Rougeaud, dessinée avec Claude (Sonnet 5.5). Palette sourde, sans néon. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#1d2a3a"/>
+  <!-- écran vertical (format Shorts / Reels) -->
+  <rect x="19" y="8" width="26" height="48" rx="6" fill="#263548" stroke="#8fb3d9" stroke-width="3"/>
+  <!-- bouton lecture -->
+  <path d="M28 25 L28 39 L40 32 Z" fill="#d9b36b"/>
+  <!-- petite barre de progression -->
+  <rect x="24" y="47" width="16" height="3" rx="1.5" fill="#6fae8b"/>
+</svg>

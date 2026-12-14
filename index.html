@@ -8,6 +8,10 @@
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Usine à vidéos · Tableau de bord</title>
+<!-- Icône de l’onglet et de l’écran d’accueil (fichiers rangés dans images/). -->
+<link rel="icon" type="image/svg+xml" href="images/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="images/favicon-32.png">
+<link rel="apple-touch-icon" href="images/apple-touch-icon.png">
 <style>
   /* Palette calme : bleu nuit, ardoise, accents sourds (pas de néon). */
   :root {
@@ -295,7 +299,13 @@ async function appelerAPI(methode, corps, deja, requete) {
     body: corps ? JSON.stringify(corps) : undefined
   });
   if ((r.status === 401 || r.status === 403) && !deja && await renouveler()) return appelerAPI(methode, corps, true, requete);
-  if (!r.ok) throw new Error(r.status === 403 || r.status === 401 ? "acces" : "serveur");
+  if (!r.ok) {
+    let detail = "";
+    try { detail = (await r.json()).erreur || ""; } catch (_) { /* réponse sans JSON */ }
+    const err = new Error(r.status === 403 || r.status === 401 ? "acces" : "serveur");
+    err.detail = detail;
+    throw err;
+  }
   return r.json();
 }
 
@@ -781,6 +791,12 @@ function afficherOnglet(type) {
       if (type === "video") { a.playsInline = true; a.style.maxHeight = "55vh"; }
       voix.appendChild(a);
     }
+    if (type === "voix" && FICHE.valeurs.texte) {
+      const g = document.createElement("button"); g.type = "button"; g.className = "mini grand";
+      g.textContent = url ? "🎙 Régénérer la voix avec Kael" : "🎙 Générer la voix avec Kael";
+      g.addEventListener("click", generer);
+      voix.appendChild(g);
+    }
     const lab = document.createElement("label"); lab.className = "mini"; lab.style.display = "inline-block"; lab.style.marginTop = "8px";
     lab.textContent = url ? "Remplacer le fichier…" : (type === "voix" ? "Déposer la voix (mp3, wav, m4a)…" : "Déposer la vidéo (mp4, mov, webm)…");
     const inp = document.createElement("input"); inp.type = "file"; inp.hidden = true;
@@ -820,6 +836,37 @@ async function deposer(type, fichier) {
     msg.textContent = "Fichier envoyé ✔";
   } catch (e) {
     msg.textContent = "Envoi impossible : " + (e.message === "acces" ? "accès refusé." : "vérifiez le format et le poids du fichier.");
+  }
+}
+
+/* Nombre de caractères lus par la voix (repères P1, P2… retirés) : c’est aussi le coût en crédits ElevenLabs. */
+function caracteresVoix() {
+  return (FICHE.valeurs.texte || "").replace(/\bP[1-9]\b\s*/g, "").trim().length;
+}
+
+/* Génère la voix côté serveur. Le clic, après confirmation, vaut accord de Tom. */
+async function generer() {
+  const msg = document.getElementById("msg-contenu");
+  const n = caracteresVoix();
+  if (!n) { msg.textContent = "Le texte est vide : rien à lire."; return; }
+  if (!window.confirm("Générer la voix de cette notion avec Kael ?\n\nCoût : environ " + n + " crédits ElevenLabs.\nUne voix existante serait remplacée.")) return;
+  const notionId = FICHE.notion;
+  msg.textContent = "Génération en cours (10 à 30 secondes)… ne fermez pas la page.";
+  try {
+    await appelerAPI("POST", { action: "generer_voix", notion_id: notionId });
+    DISPO.add(notionId + "|voix");
+    const nn = DONNEES.notions.find(x => x.id === notionId);
+    if (nn && FICHE && FICHE.notion === notionId) await construireOnglets(nn, "voix");
+    msg.textContent = "Voix générée ✔ Écoutez-la ci-dessus.";
+    actualiser();
+  } catch (e) {
+    const d = e.detail || "";
+    msg.textContent =
+      d === "cle_absente" ? "La clé ElevenLabs n’est pas encore ajoutée dans Supabase (secret ELEVENLABS_API_KEY)." :
+      d === "elevenlabs_401" ? "ElevenLabs refuse la clé : vérifiez-la (droit « Text to Speech »)." :
+      d === "elevenlabs_402" || d === "elevenlabs_429" ? "ElevenLabs refuse : crédits épuisés ou trop de demandes. Réessayez plus tard." :
+      d === "texte_trop_long" ? "Texte trop long pour une seule voix (2 500 caractères maximum)." :
+      "Génération impossible (" + (d || "erreur serveur") + ").";
   }
 }
 
