@@ -118,6 +118,11 @@
   .stations { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
   .station { background: var(--carte); border-radius: var(--rayon); padding: 8px; text-align: center; }
   .station svg { width: 100%; height: auto; display: block; }
+  .station { cursor: pointer; }
+  .station:focus-visible { outline: 2px solid var(--accent); }
+  .st-lien { font-size: .75rem; color: var(--accent); text-decoration: underline; }
+  .histo { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid #34475f; font-size: .9rem; }
+  .histo .date { color: var(--discret); font-size: .78rem; }
   .st-nom { font-weight: 700; font-size: .92rem; }
   .st-etat { font-size: .8rem; color: var(--discret); min-height: 2.4em; }
   .station.s-travaille { box-shadow: 0 0 0 2px var(--ok) inset; }
@@ -185,6 +190,13 @@
 
 <main id="carte-niveaux"></main>
 
+<div class="detail" id="agent" role="dialog" aria-modal="false" aria-labelledby="agent-titre">
+  <button class="fermer" id="fermer-agent" type="button">Fermer</button>
+  <h2 id="agent-titre"></h2>
+  <p class="aide" id="agent-resume"></p>
+  <div id="agent-liste"></div>
+</div>
+
 <div class="detail" id="detail" role="dialog" aria-modal="false" aria-labelledby="detail-titre">
   <button class="fermer" id="fermer" type="button">Fermer</button>
   <h2 id="detail-titre"></h2>
@@ -208,6 +220,8 @@ let DONNEES = null;
 let DISPO = new Set();
 /* Messages des agents pour Tom (les plus récents d’abord). */
 let NOTIFS = [];
+/* Dates de dernier changement des étapes (pour l’historique de chaque agent). */
+let MAJ = {};
 
 /* Adresse du projet et clé « publique » (prévue pour être visible ; l’accès aux données
    est protégé par la connexion et par la fonction serveur, pas par le secret de cette clé). */
@@ -263,7 +277,8 @@ async function appelerAPI(methode, corps, deja, requete) {
 function appliquer(j) {
   const etats = {};
   j.notions.forEach(n => { etats[n.id] = {}; ETAPES.forEach(e => etats[n.id][e] = "a-faire"); });
-  j.etats.forEach(l => { if (etats[l.notion_id]) etats[l.notion_id][l.etape] = l.etat; });
+  MAJ = {};   /* date de dernier changement de chaque étape : « notion|étape » */
+  j.etats.forEach(l => { if (etats[l.notion_id]) { etats[l.notion_id][l.etape] = l.etat; MAJ[l.notion_id + "|" + l.etape] = l.maj; } });
   NOTIFS = j.notifications || [];
   DISPO = new Set((j.disponibles || []).map(d => d.notion_id + "|" + d.type));
   DONNEES = { notions: j.notions, etapes: ETAPES, etats, pause: !!j.en_pause,
@@ -353,7 +368,11 @@ function afficherVillage() {
     const d = document.createElement("div");
     d.className = "station s-" + sta.code;
     d.innerHTML = dessinerStation(st, sta.code) +
-      `<div class="st-nom">${st.nom}</div><div class="st-etat">${sta.msg}</div>`;
+      `<div class="st-nom">${st.nom}</div><div class="st-etat">${sta.msg}</div><div class="st-lien">Voir son travail</div>`;
+    d.tabIndex = 0; d.setAttribute("role", "button");
+    d.setAttribute("aria-label", "Voir le travail de " + st.nom);
+    d.addEventListener("click", () => ouvrirAgent(st));
+    d.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); ouvrirAgent(st); } });
     zone.appendChild(d);
   });
   const heure = new Date().toLocaleTimeString("fr-FR");
@@ -503,7 +522,7 @@ function afficher() {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "notion";
-        const nb = ["texte", "plan", "controle", "voix"].filter(t => DISPO.has(n.id + "|" + t)).length;
+        const nb = ["texte", "plan", "controle", "voix", "video"].filter(t => DISPO.has(n.id + "|" + t)).length;
         b.innerHTML = `<div class="nom">${n.notion}</div><div class="pastilles"></div>` +
           (nb ? `<div class="lisible">📄 ${nb} contenu(s) à lire</div>` : "");
         const pastilles = b.querySelector(".pastilles");
@@ -594,26 +613,60 @@ function ouvrirDetail(n) {
   construireOnglets(n);
 }
 
+/* ---------- Travail de chaque agent ---------- */
+/* Liste, pour une étape, tout ce qui a été fait (ou est en attente / bloqué), du plus récent au plus ancien. */
+function ouvrirAgent(st) {
+  document.getElementById("detail").classList.remove("ouvert");
+  const lignes = [];
+  DONNEES.notions.forEach(n => {
+    const v = DONNEES.etats[n.id][st.etape];
+    if (v && v !== "a-faire") lignes.push({ n, v, maj: MAJ[n.id + "|" + st.etape] || "" });
+  });
+  lignes.sort((a, b) => String(b.maj).localeCompare(String(a.maj)));
+  const faites = lignes.filter(l => l.v === "fait").length;
+  document.getElementById("agent-titre").textContent = st.nom + " · " + st.role;
+  document.getElementById("agent-resume").textContent =
+    faites + " notion(s) terminée(s)" + (lignes.length > faites ? ", " + (lignes.length - faites) + " en cours, en attente ou bloquée(s)." : ".");
+  const zone = document.getElementById("agent-liste");
+  zone.innerHTML = "";
+  if (!lignes.length) zone.innerHTML = `<p class="vide">Rien de fait pour l’instant.</p>`;
+  const libelle = { "fait": "✔ Fait", "en-cours": "⏳ En cours", "en-attente": "⏸ En attente de vous", "bloque": "✖ Bloqué" };
+  lignes.slice(0, 100).forEach(l => {
+    const g = document.createElement("div"); g.className = "histo";
+    const t = document.createElement("div");
+    t.textContent = libelle[l.v] + " · " + l.n.niveau + " · " + l.n.notion;
+    const dt = document.createElement("div"); dt.className = "date";
+    dt.textContent = l.maj ? new Date(l.maj).toLocaleString("fr-FR") : "";
+    t.appendChild(document.createElement("br")); t.appendChild(dt);
+    const b = document.createElement("button"); b.type = "button"; b.className = "mini"; b.textContent = "Ouvrir";
+    b.addEventListener("click", () => { document.getElementById("agent").classList.remove("ouvert"); ouvrirDetail(l.n); });
+    g.append(t, b); zone.appendChild(g);
+  });
+  document.getElementById("agent").classList.add("ouvert");
+}
+document.getElementById("fermer-agent").addEventListener("click", () => document.getElementById("agent").classList.remove("ouvert"));
+
 /* ---------- Lecture et modification des contenus ---------- */
 const ONGLETS = [
   { type: "texte", nom: "Texte" },
   { type: "plan", nom: "Plan" },
   { type: "controle", nom: "Contrôle" },
-  { type: "voix", nom: "Voix" }
+  { type: "voix", nom: "Voix" },
+  { type: "video", nom: "Vidéo finale" }
 ];
 /* Contenus de la notion ouverte : { notion, valeurs:{type:texte}, voix_url, onglet }. */
 let FICHE = null;
 
 /* Construit les onglets puis charge les contenus de la notion depuis l’API. */
-async function construireOnglets(n) {
-  FICHE = { notion: n.id, valeurs: {}, voix_url: null, onglet: "texte" };
+async function construireOnglets(n, onglet) {
+  FICHE = { notion: n.id, valeurs: {}, voix_url: null, video_url: null, onglet: onglet || "texte" };
   const msg = document.getElementById("msg-contenu");
   msg.textContent = "Chargement des contenus…";
   try {
     const j = await appelerAPI("GET", null, false, "?notion_id=" + encodeURIComponent(n.id));
     if (!FICHE || FICHE.notion !== n.id) return;   /* une autre fiche a été ouverte entre-temps */
     j.contenus.forEach(c => { FICHE.valeurs[c.type] = c.contenu; });
-    FICHE.voix_url = j.voix_url;
+    FICHE.voix_url = j.voix_url; FICHE.video_url = j.video_url;
     msg.textContent = "";
   } catch (e) { msg.textContent = "Contenus indisponibles pour l’instant."; }
   afficherOnglet(FICHE.onglet);
@@ -628,24 +681,34 @@ function afficherOnglet(type) {
     const b = document.createElement("button");
     b.type = "button"; b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(o.type === type));
-    const dispo = o.type === "voix" ? !!FICHE.voix_url : FICHE.valeurs[o.type] !== undefined;
+    const dispo = o.type === "voix" ? !!FICHE.voix_url : o.type === "video" ? !!FICHE.video_url : FICHE.valeurs[o.type] !== undefined;
     b.textContent = o.nom + (dispo ? "" : " (vide)");
     b.addEventListener("click", () => { memoriserSaisie(); afficherOnglet(o.type); });
     bar.appendChild(b);
   });
   const ed = document.getElementById("editeur"), voix = document.getElementById("zone-voix");
   const aide = document.getElementById("aide-contenu"), sauver = document.getElementById("btn-sauver");
-  if (type === "voix") {
+  if (type === "voix" || type === "video") {
+    /* Onglets « fichier » : lecteur + dépôt d’un nouveau fichier. */
     ed.hidden = true; sauver.hidden = true; voix.hidden = false;
     voix.innerHTML = "";
-    if (FICHE.voix_url) {
-      const a = document.createElement("audio");
-      a.className = "lecteur"; a.controls = true; a.preload = "none"; a.src = FICHE.voix_url;
+    const url = type === "voix" ? FICHE.voix_url : FICHE.video_url;
+    if (url) {
+      const a = document.createElement(type === "voix" ? "audio" : "video");
+      a.className = "lecteur"; a.controls = true; a.preload = "none"; a.src = url;
+      if (type === "video") { a.playsInline = true; a.style.maxHeight = "55vh"; }
       voix.appendChild(a);
-      aide.textContent = "Lien d’écoute valable une heure. Rechargez la fiche s’il expire.";
-    } else {
-      aide.textContent = "Pas encore de voix pour cette notion. La voix n’est générée qu’avec votre accord.";
     }
+    const lab = document.createElement("label"); lab.className = "mini"; lab.style.display = "inline-block"; lab.style.marginTop = "8px";
+    lab.textContent = url ? "Remplacer le fichier…" : (type === "voix" ? "Déposer la voix (mp3, wav, m4a)…" : "Déposer la vidéo (mp4, mov, webm)…");
+    const inp = document.createElement("input"); inp.type = "file"; inp.hidden = true;
+    inp.accept = type === "voix" ? "audio/*,.mp3,.wav,.m4a" : "video/*,.mp4,.mov,.webm";
+    inp.addEventListener("change", () => { if (inp.files[0]) deposer(type, inp.files[0]); });
+    lab.appendChild(inp); voix.appendChild(lab);
+    aide.textContent = url
+      ? "Lien d’écoute valable une heure ; rechargez la fiche s’il expire. Fichier de 50 Mo maximum."
+      : (type === "voix" ? "Pas encore de voix. Elle n’est générée qu’avec votre accord ; vous pouvez aussi déposer la vôtre."
+                         : "Pas encore de vidéo finale. Déposez-la ici quand elle est montée (50 Mo maximum).");
   } else {
     voix.hidden = true; ed.hidden = false; sauver.hidden = false;
     ed.value = FICHE.valeurs[type] !== undefined ? FICHE.valeurs[type] : "";
@@ -653,6 +716,28 @@ function afficherOnglet(type) {
     aide.textContent = type === "texte"
       ? "Texte lu par la voix. Les balises entre crochets ([pause]…) règlent le rythme ; P1, P2, P3 repèrent les paragraphes."
       : "Vous pouvez modifier ce contenu, puis l’enregistrer : l’agent suivant partira de votre version.";
+  }
+}
+
+/* Dépose une voix ou une vidéo : adresse d’envoi demandée à l’API, puis envoi direct du fichier. */
+async function deposer(type, fichier) {
+  const msg = document.getElementById("msg-contenu");
+  const ext = (fichier.name.split(".").pop() || "").toLowerCase();
+  if (fichier.size > 50 * 1024 * 1024) { msg.textContent = "Fichier trop lourd (50 Mo maximum)."; return; }
+  const notionId = FICHE.notion;
+  msg.textContent = "Envoi en cours… ne fermez pas la page.";
+  try {
+    const r = await appelerAPI("POST", { action: "televerser", notion_id: notionId, type, extension: ext });
+    const fd = new FormData(); fd.append("cacheControl", "3600"); fd.append("", fichier);
+    const up = await fetch(r.url, { method: "PUT", body: fd, headers: { "x-upsert": "true", "apikey": CLE_PUBLIQUE } });
+    if (!up.ok) throw new Error("envoi");
+    DISPO.add(notionId + "|" + type);
+    msg.textContent = "Fichier envoyé ✔";
+    const n = DONNEES.notions.find(x => x.id === notionId);
+    if (n && FICHE && FICHE.notion === notionId) await construireOnglets(n, type);
+    msg.textContent = "Fichier envoyé ✔";
+  } catch (e) {
+    msg.textContent = "Envoi impossible : " + (e.message === "acces" ? "accès refusé." : "vérifiez le format et le poids du fichier.");
   }
 }
 
