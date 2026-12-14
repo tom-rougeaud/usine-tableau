@@ -2,8 +2,8 @@
 <html lang="fr">
 <head>
 <!-- Tableau de bord « Usine à vidéos » — conçu par Tom Rougeaud.
-     Code écrit avec Claude (Haiku 5.5). Commentaires en français.
-     Lecture seule : aucune clé, aucun jeton, aucune donnée d’élève. -->
+     Code écrit avec Claude (Haiku 5.5, puis Sonnet 5.5). Commentaires en français.
+     Aucune donnée dans cette page : tout arrive de l’API après connexion (clé publique seulement). -->
 <meta charset="utf-8">
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -69,7 +69,7 @@
   .detail {
     position: fixed; inset: auto 0 0 0; background: var(--carte); padding: 16px;
     border-radius: 18px 18px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.35);
-    max-height: 60vh; overflow: auto; display: none;
+    max-height: 88vh; overflow: auto; display: none;
   }
   .detail.ouvert { display: block; }
   .detail h2 { font-size: 1.05rem; margin: 0 0 8px; }
@@ -79,6 +79,14 @@
     float: right; background: none; border: 1px solid #34475f; color: var(--texte);
     border-radius: 8px; padding: 4px 10px; cursor: pointer;
   }
+  /* ---- Onglets et éditeur de contenu ---- */
+  .onglets { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 8px; }
+  .onglets button { background: var(--carte); color: var(--texte); border: 1px solid #34475f; border-radius: 999px; padding: 6px 14px; cursor: pointer; font-size: .9rem; }
+  .onglets button[aria-selected="true"] { background: var(--accent); color: #111c2a; font-weight: 700; }
+  .editeur { width: 100%; min-height: 220px; max-height: 50vh; box-sizing: border-box; resize: vertical; padding: 10px; border-radius: 10px; border: 1px solid #34475f; background: #1f2c3e; color: var(--texte); font: .9rem/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  .lecteur { width: 100%; margin-top: 4px; }
+  .aide { color: var(--discret); font-size: .82rem; margin: 6px 0; }
+  .lisible { font-size: .75rem; color: var(--discret); margin-top: 4px; }
   .pied { text-align: center; color: var(--discret); font-size: .8rem; padding: 0 16px 24px; }
   /* ---- Connexion et boutons ---- */
   [hidden] { display: none !important; }
@@ -117,7 +125,7 @@
   .pastille.en-attente { background: var(--accent); }
   .pastille.bloque { background: #c27c7c; }
   @media (min-width: 700px) {
-    .detail { inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 480px; border-radius: 18px; }
+    .detail { inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: min(760px, 94vw); border-radius: 18px; }
   }
 </style>
 </head>
@@ -162,6 +170,12 @@
   <button class="fermer" id="fermer" type="button">Fermer</button>
   <h2 id="detail-titre"></h2>
   <ol id="detail-etapes"></ol>
+  <div class="onglets" id="onglets" role="tablist" aria-label="Contenus de la notion"></div>
+  <textarea class="editeur" id="editeur" spellcheck="true" autocomplete="off" aria-label="Contenu modifiable"></textarea>
+  <div id="zone-voix" hidden></div>
+  <p class="aide" id="aide-contenu"></p>
+  <div class="actions"><button type="button" class="mini grand" id="btn-sauver">Enregistrer mes modifications</button></div>
+  <p class="erreur" id="msg-contenu" role="status"></p>
 </div>
 
 </div>
@@ -171,6 +185,8 @@
 /* Données injectées par tableau/construire.py : notions, étapes et états. */
 /* La page publique ne contient AUCUNE donnée : tout arrive de l’API après connexion. */
 let DONNEES = null;
+/* Ensemble « notion|type » des contenus déjà produits (texte, plan, contrôle, voix). */
+let DISPO = new Set();
 
 /* Adresse du projet et clé « publique » (prévue pour être visible ; l’accès aux données
    est protégé par la connexion et par la fonction serveur, pas par le secret de cette clé). */
@@ -211,13 +227,13 @@ async function renouveler() {
 }
 
 /* Appel de la fonction serveur, avec une seule nouvelle tentative après renouvellement. */
-async function appelerAPI(methode, corps, deja) {
-  const r = await fetch(API_BASE + "/functions/v1/usine-api", {
+async function appelerAPI(methode, corps, deja, requete) {
+  const r = await fetch(API_BASE + "/functions/v1/usine-api" + (requete || ""), {
     method: methode,
     headers: { "Authorization": "Bearer " + (session ? session.access : ""), "apikey": CLE_PUBLIQUE, "Content-Type": "application/json" },
     body: corps ? JSON.stringify(corps) : undefined
   });
-  if ((r.status === 401 || r.status === 403) && !deja && await renouveler()) return appelerAPI(methode, corps, true);
+  if ((r.status === 401 || r.status === 403) && !deja && await renouveler()) return appelerAPI(methode, corps, true, requete);
   if (!r.ok) throw new Error(r.status === 403 || r.status === 401 ? "acces" : "serveur");
   return r.json();
 }
@@ -227,6 +243,7 @@ function appliquer(j) {
   const etats = {};
   j.notions.forEach(n => { etats[n.id] = {}; ETAPES.forEach(e => etats[n.id][e] = "a-faire"); });
   j.etats.forEach(l => { if (etats[l.notion_id]) etats[l.notion_id][l.etape] = l.etat; });
+  DISPO = new Set((j.disponibles || []).map(d => d.notion_id + "|" + d.type));
   DONNEES = { notions: j.notions, etapes: ETAPES, etats, pause: !!j.en_pause,
               dernier_passage: j.dernier_passage ? new Date(j.dernier_passage).toLocaleString("fr-FR") : "" };
 }
@@ -463,7 +480,9 @@ function afficher() {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "notion";
-        b.innerHTML = `<div class="nom">${n.notion}</div><div class="pastilles"></div>`;
+        const nb = ["texte", "plan", "controle", "voix"].filter(t => DISPO.has(n.id + "|" + t)).length;
+        b.innerHTML = `<div class="nom">${n.notion}</div><div class="pastilles"></div>` +
+          (nb ? `<div class="lisible">📄 ${nb} contenu(s) à lire</div>` : "");
         const pastilles = b.querySelector(".pastilles");
         DONNEES.etapes.forEach(s => {
           const p = document.createElement("span");
@@ -507,10 +526,95 @@ function ouvrirDetail(n) {
     ol.appendChild(li);
   });
   document.getElementById("detail").classList.add("ouvert");
+  construireOnglets(n);
 }
+
+/* ---------- Lecture et modification des contenus ---------- */
+const ONGLETS = [
+  { type: "texte", nom: "Texte" },
+  { type: "plan", nom: "Plan" },
+  { type: "controle", nom: "Contrôle" },
+  { type: "voix", nom: "Voix" }
+];
+/* Contenus de la notion ouverte : { notion, valeurs:{type:texte}, voix_url, onglet }. */
+let FICHE = null;
+
+/* Construit les onglets puis charge les contenus de la notion depuis l’API. */
+async function construireOnglets(n) {
+  FICHE = { notion: n.id, valeurs: {}, voix_url: null, onglet: "texte" };
+  const msg = document.getElementById("msg-contenu");
+  msg.textContent = "Chargement des contenus…";
+  try {
+    const j = await appelerAPI("GET", null, false, "?notion_id=" + encodeURIComponent(n.id));
+    if (!FICHE || FICHE.notion !== n.id) return;   /* une autre fiche a été ouverte entre-temps */
+    j.contenus.forEach(c => { FICHE.valeurs[c.type] = c.contenu; });
+    FICHE.voix_url = j.voix_url;
+    msg.textContent = "";
+  } catch (e) { msg.textContent = "Contenus indisponibles pour l’instant."; }
+  afficherOnglet(FICHE.onglet);
+}
+
+/* Affiche un onglet : zone de texte modifiable, ou lecteur audio pour la voix. */
+function afficherOnglet(type) {
+  FICHE.onglet = type;
+  const bar = document.getElementById("onglets");
+  bar.innerHTML = "";
+  ONGLETS.forEach(o => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(o.type === type));
+    const dispo = o.type === "voix" ? !!FICHE.voix_url : FICHE.valeurs[o.type] !== undefined;
+    b.textContent = o.nom + (dispo ? "" : " (vide)");
+    b.addEventListener("click", () => { memoriserSaisie(); afficherOnglet(o.type); });
+    bar.appendChild(b);
+  });
+  const ed = document.getElementById("editeur"), voix = document.getElementById("zone-voix");
+  const aide = document.getElementById("aide-contenu"), sauver = document.getElementById("btn-sauver");
+  if (type === "voix") {
+    ed.hidden = true; sauver.hidden = true; voix.hidden = false;
+    voix.innerHTML = "";
+    if (FICHE.voix_url) {
+      const a = document.createElement("audio");
+      a.className = "lecteur"; a.controls = true; a.preload = "none"; a.src = FICHE.voix_url;
+      voix.appendChild(a);
+      aide.textContent = "Lien d’écoute valable une heure. Rechargez la fiche s’il expire.";
+    } else {
+      aide.textContent = "Pas encore de voix pour cette notion. La voix n’est générée qu’avec votre accord.";
+    }
+  } else {
+    voix.hidden = true; ed.hidden = false; sauver.hidden = false;
+    ed.value = FICHE.valeurs[type] !== undefined ? FICHE.valeurs[type] : "";
+    ed.placeholder = "Rien d’écrit pour l’instant : cette étape n’a pas encore été traitée par l’agent.";
+    aide.textContent = type === "texte"
+      ? "Texte lu par la voix. Les balises entre crochets ([pause]…) règlent le rythme ; P1, P2, P3 repèrent les paragraphes."
+      : "Vous pouvez modifier ce contenu, puis l’enregistrer : l’agent suivant partira de votre version.";
+  }
+}
+
+/* Garde en mémoire ce que Tom a tapé avant de changer d’onglet. */
+function memoriserSaisie() {
+  if (!FICHE || FICHE.onglet === "voix") return;
+  const ed = document.getElementById("editeur");
+  if (ed.value !== "" || FICHE.valeurs[FICHE.onglet] !== undefined) FICHE.valeurs[FICHE.onglet] = ed.value;
+}
+
+/* Enregistre le contenu modifié dans Supabase (et le journal). */
+document.getElementById("btn-sauver").addEventListener("click", async () => {
+  const msg = document.getElementById("msg-contenu");
+  if (!FICHE || FICHE.onglet === "voix") return;
+  const type = FICHE.onglet, texte = document.getElementById("editeur").value;
+  msg.textContent = "Enregistrement…";
+  try {
+    await appelerAPI("POST", { action: "contenu", notion_id: FICHE.notion, type, contenu: texte });
+    FICHE.valeurs[type] = texte;
+    DISPO.add(FICHE.notion + "|" + type);
+    msg.textContent = "Enregistré ✔";
+  } catch (e) { msg.textContent = "Enregistrement impossible : " + (e.message === "acces" ? "accès refusé." : "erreur serveur."); }
+});
 
 document.getElementById("fermer").addEventListener("click", () => {
   document.getElementById("detail").classList.remove("ouvert");
+  FICHE = null;
 });
 
 demarrer();
