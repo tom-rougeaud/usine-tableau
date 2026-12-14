@@ -178,6 +178,7 @@ const API_BASE = "https://idctzlupjkczmstdlyfn.supabase.co";
 const CLE_PUBLIQUE = "sb_publishable_AHqem_kIg_licGfKd8Y9Og__MNduLs3";
 const ETAPES = ["texte", "plan", "controle", "voix", "dossier", "validation"];
 let session = null; /* { access, refresh } */
+let derniereErreur = ""; /* dernière erreur de l’API, pour un message clair */
 
 /* Stockage de session, protégé par try/catch (peut être indisponible). */
 function lireSession() { try { return JSON.parse(sessionStorage.getItem("usine-v1-session")); } catch (e) { return null; } }
@@ -332,7 +333,8 @@ async function actualiser() {
     document.getElementById("appli").hidden = false;
     afficher();
   } catch (e) {
-    if (e.message === "acces") deconnecter("Accès refusé : reconnectez-vous avec le bon compte.");
+    derniereErreur = e.message;
+    if (e.message === "acces") deconnecter("Ce compte n’a pas accès à l’usine.");
   }
 }
 
@@ -366,7 +368,8 @@ function demarrer() {
       await seConnecter(document.getElementById("email").value.trim(), document.getElementById("mdp").value);
       document.getElementById("mdp").value = "";
       await actualiser();
-      err.textContent = DONNEES ? "" : "Connexion réussie, mais données indisponibles.";
+      if (DONNEES) err.textContent = "";
+      else if (derniereErreur !== "acces") err.textContent = "Connexion réussie, mais le serveur n’a pas renvoyé les données. Réessayez dans un instant.";
     } catch (e) { err.textContent = e.message; }
   });
   document.getElementById("btn-deco").addEventListener("click", () => deconnecter(""));
