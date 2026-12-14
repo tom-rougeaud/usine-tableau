@@ -123,6 +123,9 @@
   .chapitre { background: #223146 !important; }
   .chapitre h3 { display: inline; }
   .chapitre .nb { font-size: .8rem; color: var(--discret); margin-left: 6px; }
+  .valider-zone { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: #1f2c3e; border-left: 5px solid var(--or); font-size: .9rem; }
+  .valider-zone.ok { border-left-color: var(--ok); }
+  .valider-zone .mini { margin-left: 6px; }
   .pied { text-align: center; color: var(--discret); font-size: .8rem; padding: 0 16px 24px; }
   /* ---- Connexion et boutons ---- */
   [hidden] { display: none !important; }
@@ -234,6 +237,7 @@
   <textarea class="editeur" id="editeur" spellcheck="true" autocomplete="off" aria-label="Contenu modifiable"></textarea>
   <div id="zone-voix" hidden></div>
   <p class="aide" id="aide-contenu"></p>
+  <div class="valider-zone" id="valider-zone"></div>
   <div class="actions"><button type="button" class="mini grand" id="btn-sauver">Enregistrer mes modifications</button></div>
   <p class="erreur" id="msg-contenu" role="status"></p>
 </div>
@@ -257,7 +261,7 @@ let MAJ = {};
    est protégé par la connexion et par la fonction serveur, pas par le secret de cette clé). */
 const API_BASE = "https://idctzlupjkczmstdlyfn.supabase.co";
 const CLE_PUBLIQUE = "sb_publishable_AHqem_kIg_licGfKd8Y9Og__MNduLs3";
-const ETAPES = ["texte", "plan", "controle", "voix", "dossier", "validation"];
+const ETAPES = ["texte", "plan", "controle", "voix", "video", "dossier", "validation"];
 let session = null; /* { access, refresh } */
 let derniereErreur = ""; /* dernière erreur de l’API, pour un message clair */
 
@@ -328,6 +332,7 @@ const STATIONS = [
   { etape: "plan", nom: "Scénariste", role: "dessine les plans", couleur: "#9bbf9f" },
   { etape: "controle", nom: "Contrôleur(se)", role: "vérifie tout", couleur: "#c9a66b" },
   { etape: "voix", nom: "Studio voix", role: "attend la voix de Tom", couleur: "#b79fc9" },
+  { etape: "video", nom: "Monteur(se)", role: "monte la vidéo", couleur: "#b8b07a" },
   { etape: "dossier", nom: "Producteur(trice)", role: "range les dossiers", couleur: "#7fb3b3" },
   { etape: "validation", nom: "Bureau de Tom", role: "attend votre validation", couleur: "#d9a0a0" }
 ];
@@ -481,6 +486,7 @@ const LIBELLES = {
   plan: "Plan validé",
   controle: "Contrôle fait",
   voix: "Voix générée",
+  video: "Vidéo montée",
   dossier: "Dossier GitHub créé",
   validation: "Validé par Tom"
 };
@@ -767,6 +773,7 @@ async function construireOnglets(n, onglet) {
 /* Affiche un onglet : zone de texte modifiable, ou lecteur audio pour la voix. */
 function afficherOnglet(type) {
   FICHE.onglet = type;
+  afficherValidation();
   const bar = document.getElementById("onglets");
   bar.innerHTML = "";
   ONGLETS.forEach(o => {
@@ -791,7 +798,7 @@ function afficherOnglet(type) {
       if (type === "video") { a.playsInline = true; a.style.maxHeight = "55vh"; }
       voix.appendChild(a);
     }
-    if (type === "voix" && FICHE.valeurs.texte) {
+    if (type === "voix" && FICHE.valeurs.texte && ["texte", "plan", "controle"].every(p => DONNEES.etats[FICHE.notion][p] === "fait")) {
       const g = document.createElement("button"); g.type = "button"; g.className = "mini grand";
       g.textContent = url ? "🎙 Régénérer la voix avec Kael" : "🎙 Générer la voix avec Kael";
       g.addEventListener("click", generer);
@@ -815,6 +822,48 @@ function afficherOnglet(type) {
       ? "Texte lu par la voix. Les balises entre crochets ([pause]…) règlent le rythme ; P1, P2, P3 repèrent les paragraphes."
       : "Vous pouvez modifier ce contenu, puis l’enregistrer : l’agent suivant partira de votre version.";
   }
+}
+
+/* Suite du circuit : ce qui se passe après la validation de chaque étape. */
+const SUITE = {
+  texte: "Le Scénariste dessinera le plan au prochain passage (moins d’une heure).",
+  plan: "Le Contrôleur vérifiera le tout au prochain passage (moins d’une heure).",
+  controle: "Vous pouvez maintenant générer la voix (onglet Voix).",
+  voix: "Le Monteur démarre au plus tard dans 30 minutes et vous prévient quand la vidéo est prête.",
+  video: "Le Producteur range le dossier au prochain passage ; il ne restera que votre validation finale."
+};
+/* L’étape suivante n’est possible que si toutes les précédentes sont validées. */
+function precedentesFaites(id, etape) {
+  const e = DONNEES.etats[id];
+  return DONNEES.etapes.slice(0, DONNEES.etapes.indexOf(etape)).every(p => e[p] === "fait");
+}
+/* Affiche, sous les onglets, l’état de l’étape de l’onglet et le bouton « Valider ». */
+function afficherValidation() {
+  const z = document.getElementById("valider-zone");
+  z.innerHTML = ""; z.classList.remove("ok");
+  const etape = FICHE && FICHE.onglet;
+  if (!etape || !SUITE[etape]) { z.hidden = true; return; }
+  z.hidden = false;
+  const v = DONNEES.etats[FICHE.notion][etape];
+  const t = document.createElement("span");
+  if (v === "fait") {
+    z.classList.add("ok");
+    t.textContent = "✔ Étape validée. " + SUITE[etape];
+  } else if (!precedentesFaites(FICHE.notion, etape)) {
+    t.textContent = "🔒 Verrouillé : validez d’abord les étapes précédentes (" + DONNEES.etapes.slice(0, DONNEES.etapes.indexOf(etape))
+      .filter(p => DONNEES.etats[FICHE.notion][p] !== "fait").map(p => LIBELLES[p]).join(", ") + ").";
+  } else {
+    t.textContent = (v === "en-attente" ? "⏸ À vérifier par vous. " : v === "bloque" ? "✖ Bloquée. " : "Pas encore produit. ");
+    const b = document.createElement("button"); b.type = "button"; b.className = "mini grand"; b.textContent = "✔ Valider « " + LIBELLES[etape] + " »";
+    const id = FICHE.notion, onglet = etape;
+    b.addEventListener("click", async () => {
+      await changerEtat(id, onglet, "fait");
+      const nn = DONNEES.notions.find(x => x.id === id);
+      if (nn) { await construireOnglets(nn, onglet); document.getElementById("msg-contenu").textContent = "Validé ✔ " + SUITE[onglet]; }
+    });
+    z.append(t, b); return;
+  }
+  z.appendChild(t);
 }
 
 /* Dépose une voix ou une vidéo : adresse d’envoi demandée à l’API, puis envoi direct du fichier. */
