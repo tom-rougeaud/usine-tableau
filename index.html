@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<!-- Tableau de bord « Usine à vidéos » — conçu par Tom Rougeaud.
+     Code écrit avec Claude (Haiku 5.5). Commentaires en français.
+     Lecture seule : aucune clé, aucun jeton, aucune donnée d’élève. -->
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Usine à vidéos · Tableau de bord</title>
+<style>
+  /* Palette calme : bleu nuit, ardoise, accents sourds (pas de néon). */
+  :root {
+    --fond: #1d2a3a;
+    --carte: #263548;
+    --texte: #e8edf3;
+    --discret: #9aa8ba;
+    --ok: #6fae8b;
+    --attente: #3d4f66;
+    --accent: #8fb3d9;
+    --or: #c9a66b;
+    --rayon: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--fond); color: var(--texte); line-height: 1.4;
+  }
+  header { padding: 20px 16px 8px; text-align: center; }
+  h1 { font-size: clamp(1.3rem, 4vw, 1.9rem); margin: 0 0 4px; }
+  .sous { color: var(--discret); margin: 0; font-size: .95rem; }
+  .bandeau {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px; padding: 12px 16px;
+  }
+  .stat {
+    background: var(--carte); border-radius: var(--rayon); padding: 12px; text-align: center;
+  }
+  .stat b { display: block; font-size: 1.6rem; color: var(--or); }
+  .stat span { font-size: .85rem; color: var(--discret); }
+  .filtres { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; padding: 8px 16px; }
+  .filtres button {
+    background: var(--carte); color: var(--texte); border: 1px solid #34475f;
+    border-radius: 999px; padding: 8px 14px; cursor: pointer; font-size: .9rem;
+  }
+  .filtres button[aria-pressed="true"] { background: var(--accent); color: #111c2a; }
+  main { padding: 12px 16px 40px; max-width: 1100px; margin: 0 auto; }
+  .niveau { margin-bottom: 26px; }
+  .niveau h2 { font-size: 1.1rem; margin: 0 0 8px; color: var(--accent); }
+  .barre { height: 10px; background: var(--attente); border-radius: 999px; overflow: hidden; }
+  .barre div { height: 100%; background: var(--ok); width: 0; transition: width .4s; }
+  .xp { font-size: .85rem; color: var(--discret); margin: 4px 0 10px; }
+  .chapitre {
+    background: var(--carte); border-radius: var(--rayon); padding: 10px 12px; margin-bottom: 10px;
+  }
+  .chapitre h3 { font-size: .98rem; margin: 0 0 6px; }
+  .notions { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+  .notion {
+    background: #1f2c3e; border-radius: 10px; padding: 8px 10px; cursor: pointer;
+    border: 1px solid #304259; text-align: left; color: var(--texte); font: inherit;
+  }
+  .notion:hover, .notion:focus-visible { border-color: var(--accent); outline: none; }
+  .notion .nom { font-size: .92rem; margin-bottom: 6px; }
+  .pastilles { display: flex; gap: 4px; }
+  .pastille {
+    width: 14px; height: 14px; border-radius: 50%; background: var(--attente);
+  }
+  .pastille.fait { background: var(--ok); }
+  .detail {
+    position: fixed; inset: auto 0 0 0; background: var(--carte); padding: 16px;
+    border-radius: 18px 18px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.35);
+    max-height: 60vh; overflow: auto; display: none;
+  }
+  .detail.ouvert { display: block; }
+  .detail h2 { font-size: 1.05rem; margin: 0 0 8px; }
+  .detail ol { margin: 0; padding-left: 20px; }
+  .detail li { margin: 4px 0; }
+  .fermer {
+    float: right; background: none; border: 1px solid #34475f; color: var(--texte);
+    border-radius: 8px; padding: 4px 10px; cursor: pointer;
+  }
+  .pied { text-align: center; color: var(--discret); font-size: .8rem; padding: 0 16px 24px; }
+  /* ---- Connexion et boutons ---- */
+  [hidden] { display: none !important; }
+  .connexion { max-width: 360px; margin: 24px auto; padding: 0 16px; }
+  .connexion form { background: var(--carte); border-radius: var(--rayon); padding: 16px; display: grid; gap: 8px; }
+  .connexion input { padding: 10px; border-radius: 8px; border: 1px solid #34475f; background: #1f2c3e; color: var(--texte); font-size: 1rem; }
+  .erreur { color: #e0a8a8; margin: 0; min-height: 1.2em; font-size: .9rem; }
+  .actions { text-align: center; margin: 4px 0 0; }
+  .mini { background: var(--carte); color: var(--texte); border: 1px solid #34475f; border-radius: 8px; padding: 6px 12px; cursor: pointer; font-size: .85rem; margin-left: 4px; }
+  .mini.grand { background: var(--accent); color: #111c2a; font-size: 1rem; padding: 10px; margin: 4px 0 0; }
+  /* ---- Village : une station par étape de la chaîne ---- */
+  .village { padding: 8px 16px 0; max-width: 1100px; margin: 0 auto; }
+  .infos { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; font-size: .85rem; color: var(--discret); margin-bottom: 8px; }
+  .puce { background: var(--carte); border-radius: 999px; padding: 4px 12px; }
+  .puce.pause { background: var(--or); color: #1d2a3a; font-weight: 700; }
+  .stations { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .station { background: var(--carte); border-radius: var(--rayon); padding: 8px; text-align: center; }
+  .station svg { width: 100%; height: auto; display: block; }
+  .st-nom { font-weight: 700; font-size: .92rem; }
+  .st-etat { font-size: .8rem; color: var(--discret); min-height: 2.4em; }
+  .station.s-travaille { box-shadow: 0 0 0 2px var(--ok) inset; }
+  .station.s-attente { box-shadow: 0 0 0 2px var(--accent) inset; }
+  .station.s-bloque { box-shadow: 0 0 0 2px #c27c7c inset; }
+  .ecran-on { animation: lueur 2.2s ease-in-out infinite; }
+  .main-tape { animation: tape .5s ease-in-out infinite alternate; transform-origin: 40px 70px; }
+  .vapeur { animation: monte 2.4s ease-in-out infinite; opacity: 0; }
+  .vapeur.v2 { animation-delay: 1.2s; }
+  .bulle { animation: pulse 1.8s ease-in-out infinite; transform-origin: center; }
+  @keyframes lueur { 0%,100% { opacity: .75; } 50% { opacity: 1; } }
+  @keyframes tape { from { transform: rotate(-6deg); } to { transform: rotate(6deg); } }
+  @keyframes monte { 0% { opacity: 0; transform: translateY(4px); } 40% { opacity: .8; } 100% { opacity: 0; transform: translateY(-10px); } }
+  @keyframes pulse { 0%,100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+  /* Respect de la demande « réduire les animations » du système. */
+  @media (prefers-reduced-motion: reduce) { .ecran-on, .main-tape, .vapeur, .bulle { animation: none; } .vapeur { opacity: .6; } }
+  .pastille.en-cours { background: var(--or); }
+  .pastille.en-attente { background: var(--accent); }
+  .pastille.bloque { background: #c27c7c; }
+  @media (min-width: 700px) {
+    .detail { inset: 50% auto auto 50%; transform: translate(-50%, -50%); width: 480px; border-radius: 18px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Usine à vidéos · Tableau de bord</h1>
+  <p class="sous">Chaque notion gagne des points à chaque étape franchie.</p>
+</header>
+
+<!-- Écran de connexion : seule partie visible tant que Tom n’est pas connecté(e). -->
+<section id="connexion" class="connexion">
+  <form id="form-connexion">
+    <label for="email">Adresse e-mail</label>
+    <input id="email" type="email" autocomplete="username" required>
+    <label for="mdp">Mot de passe</label>
+    <input id="mdp" type="password" autocomplete="current-password" required>
+    <button type="submit" class="mini grand">Se connecter</button>
+    <p id="erreur-connexion" class="erreur" role="alert"></p>
+  </form>
+</section>
+
+<div id="appli" hidden>
+<p class="actions"><button type="button" class="mini" id="btn-pause">⏯ Pause / reprise</button> <button type="button" class="mini" id="btn-deco">Se déconnecter</button></p>
+
+<section class="village" aria-label="Le village de l’usine">
+  <div class="infos" id="infos"></div>
+  <div class="stations" id="stations"></div>
+</section>
+
+<section class="bandeau" aria-label="Chiffres clés">
+  <div class="stat"><b id="s-total">0</b><span>notions</span></div>
+  <div class="stat"><b id="s-fait">0</b><span>étapes faites</span></div>
+  <div class="stat"><b id="s-xp">0</b><span>points d’expérience</span></div>
+  <div class="stat"><b id="s-pct">0 %</b><span>de l’usine</span></div>
+</section>
+
+<nav class="filtres" aria-label="Filtrer par niveau" id="filtres"></nav>
+
+<main id="carte-niveaux"></main>
+
+<div class="detail" id="detail" role="dialog" aria-modal="false" aria-labelledby="detail-titre">
+  <button class="fermer" id="fermer" type="button">Fermer</button>
+  <h2 id="detail-titre"></h2>
+  <ol id="detail-etapes"></ol>
+</div>
+
+</div>
+<p class="pied">Accès réservé. Les étapes se mettent à jour quand les agents avancent.</p>
+
+<script>
+/* Données injectées par tableau/construire.py : notions, étapes et états. */
+/* La page publique ne contient AUCUNE donnée : tout arrive de l’API après connexion. */
+let DONNEES = null;
+
+/* Adresse du projet et clé « publique » (prévue pour être visible ; l’accès aux données
+   est protégé par la connexion et par la fonction serveur, pas par le secret de cette clé). */
+const API_BASE = "https://idctzlupjkczmstdlyfn.supabase.co";
+const CLE_PUBLIQUE = "sb_publishable_AHqem_kIg_licGfKd8Y9Og__MNduLs3";
+const ETAPES = ["texte", "plan", "controle", "voix", "dossier", "validation"];
+let session = null; /* { access, refresh } */
+
+/* Stockage de session, protégé par try/catch (peut être indisponible). */
+function lireSession() { try { return JSON.parse(sessionStorage.getItem("usine-v1-session")); } catch (e) { return null; } }
+function ecrireSession(s) { try { s ? sessionStorage.setItem("usine-v1-session", JSON.stringify(s)) : sessionStorage.removeItem("usine-v1-session"); } catch (e) { /* ignoré */ } }
+
+/* Connexion par e-mail et mot de passe (service d’authentification de Supabase). */
+async function seConnecter(email, mdp) {
+  const r = await fetch(API_BASE + "/auth/v1/token?grant_type=password", {
+    method: "POST", headers: { "apikey": CLE_PUBLIQUE, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password: mdp })
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error("Identifiants incorrects.");
+  session = { access: j.access_token, refresh: j.refresh_token };
+  ecrireSession(session);
+}
+
+/* Renouvelle la connexion quand elle expire (environ 1 h). */
+async function renouveler() {
+  if (!session || !session.refresh) return false;
+  const r = await fetch(API_BASE + "/auth/v1/token?grant_type=refresh_token", {
+    method: "POST", headers: { "apikey": CLE_PUBLIQUE, "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: session.refresh })
+  });
+  if (!r.ok) return false;
+  const j = await r.json();
+  session = { access: j.access_token, refresh: j.refresh_token };
+  ecrireSession(session);
+  return true;
+}
+
+/* Appel de la fonction serveur, avec une seule nouvelle tentative après renouvellement. */
+async function appelerAPI(methode, corps, deja) {
+  const r = await fetch(API_BASE + "/functions/v1/usine-api", {
+    method: methode,
+    headers: { "Authorization": "Bearer " + (session ? session.access : ""), "apikey": CLE_PUBLIQUE, "Content-Type": "application/json" },
+    body: corps ? JSON.stringify(corps) : undefined
+  });
+  if ((r.status === 401 || r.status === 403) && !deja && await renouveler()) return appelerAPI(methode, corps, true);
+  if (!r.ok) throw new Error(r.status === 403 || r.status === 401 ? "acces" : "serveur");
+  return r.json();
+}
+
+/* Transforme la réponse de l’API en données pour la page. */
+function appliquer(j) {
+  const etats = {};
+  j.notions.forEach(n => { etats[n.id] = {}; ETAPES.forEach(e => etats[n.id][e] = "a-faire"); });
+  j.etats.forEach(l => { if (etats[l.notion_id]) etats[l.notion_id][l.etape] = l.etat; });
+  DONNEES = { notions: j.notions, etapes: ETAPES, etats, pause: !!j.en_pause,
+              dernier_passage: j.dernier_passage ? new Date(j.dernier_passage).toLocaleString("fr-FR") : "" };
+}
+
+/* ---------- Village ---------- */
+/* Une station par étape. « role » décrit ce que fait l’agent. */
+const STATIONS = [
+  { etape: "texte", nom: "Rédacteur(trice)", role: "écrit les textes", couleur: "#8fb3d9" },
+  { etape: "plan", nom: "Scénariste", role: "dessine les plans", couleur: "#9bbf9f" },
+  { etape: "controle", nom: "Contrôleur(se)", role: "vérifie tout", couleur: "#c9a66b" },
+  { etape: "voix", nom: "Studio voix", role: "attend la voix de Tom", couleur: "#b79fc9" },
+  { etape: "dossier", nom: "Producteur(trice)", role: "range les dossiers", couleur: "#7fb3b3" },
+  { etape: "validation", nom: "Bureau de Tom", role: "attend votre validation", couleur: "#d9a0a0" }
+];
+
+/* Compte les notions par situation pour une étape. */
+function compter(etape) {
+  const idx = DONNEES.etapes.indexOf(etape);
+  const r = { encours: 0, pret: 0, attente: 0, bloque: 0 };
+  DONNEES.notions.forEach(n => {
+    const e = DONNEES.etats[n.id];
+    const v = e[etape];
+    if (v === "en-cours") r.encours++;
+    else if (v === "en-attente") r.attente++;
+    else if (v === "bloque") r.bloque++;
+    else if (v === "a-faire" && DONNEES.etapes.slice(0, idx).every(p => e[p] === "fait")) r.pret++;
+  });
+  return r;
+}
+
+/* Déduit l’état de la station et son message (honnête : « à traiter » ≠ « au travail »). */
+function statutStation(st) {
+  const c = compter(st.etape);
+  if (DONNEES.pause) return { code: "cafe", msg: "Village en pause" };
+  if (c.encours) return { code: "travaille", msg: `Au travail : ${c.encours} notion(s)` };
+  if (c.bloque) return { code: "bloque", msg: `Bloqué : ${c.bloque} notion(s)` };
+  if (c.attente) return { code: "attente", msg: `En attente de Tom : ${c.attente}` };
+  if (c.pret) return { code: "bureau", msg: `${c.pret} à traiter au prochain passage` };
+  return { code: "cafe", msg: "Rien à faire : pause café" };
+}
+
+/* Dessine une station en SVG (personnage, bureau, écran, accessoires). */
+function dessinerStation(st, code) {
+  const allume = code === "travaille";
+  const ecran = allume ? "#8fb3d9" : "#2a384b";
+  let s = `<svg viewBox="0 0 140 110" role="img" aria-label="${st.nom} : ${code}">`;
+  s += `<rect x="0" y="0" width="140" height="110" rx="10" fill="#1f2c3e"/>`;
+  s += `<rect x="12" y="76" width="116" height="10" rx="3" fill="#6b5a48"/>`;
+  s += `<rect x="20" y="86" width="6" height="18" fill="#54463a"/><rect x="114" y="86" width="6" height="18" fill="#54463a"/>`;
+  /* Écran */
+  s += `<rect x="72" y="40" width="46" height="32" rx="4" fill="#33465c"/>`;
+  s += `<rect x="75" y="43" width="40" height="26" rx="2" fill="${ecran}" class="${allume ? "ecran-on" : ""}"/>`;
+  s += `<rect x="92" y="72" width="6" height="4" fill="#33465c"/>`;
+  if (allume) s += `<rect x="79" y="48" width="22" height="3" rx="1.5" fill="#1d2a3a"/><rect x="79" y="54" width="30" height="3" rx="1.5" fill="#1d2a3a"/><rect x="79" y="60" width="16" height="3" rx="1.5" fill="#1d2a3a"/>`;
+  /* Personnage assis à gauche */
+  s += `<rect x="24" y="52" width="26" height="26" rx="9" fill="${st.couleur}"/>`;
+  s += `<circle cx="37" cy="40" r="11" fill="#e3c8a8"/>`;
+  s += `<rect x="28" y="30" width="18" height="6" rx="3" fill="#3a3f4a"/>`;
+  if (code === "travaille") s += `<g class="main-tape"><rect x="46" y="62" width="30" height="6" rx="3" fill="${st.couleur}"/></g>`;
+  else s += `<rect x="46" y="62" width="14" height="6" rx="3" fill="${st.couleur}"/>`;
+  /* Tasse de café et vapeur */
+  if (code === "cafe") {
+    s += `<rect x="58" y="60" width="12" height="14" rx="3" fill="#e8edf3"/><rect x="70" y="63" width="4" height="7" rx="2" fill="none" stroke="#e8edf3" stroke-width="2"/>`;
+    s += `<path class="vapeur" d="M62 56 q-3 -5 0 -9" stroke="#9aa8ba" stroke-width="2" fill="none"/>`;
+    s += `<path class="vapeur v2" d="M67 56 q-3 -5 0 -9" stroke="#9aa8ba" stroke-width="2" fill="none"/>`;
+  }
+  /* Bulles d’état au-dessus du personnage */
+  if (code === "attente") s += `<g class="bulle"><circle cx="37" cy="14" r="10" fill="#8fb3d9"/><text x="37" y="19" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2a3a">…</text></g>`;
+  if (code === "bloque") s += `<g class="bulle"><circle cx="37" cy="14" r="10" fill="#c27c7c"/><text x="37" y="19" text-anchor="middle" font-size="14" font-weight="700" fill="#1d2a3a">!</text></g>`;
+  if (code === "bureau") s += `<text x="37" y="18" text-anchor="middle" font-size="11" fill="#9aa8ba">zZ</text>`;
+  /* Pile de dossiers sur le bureau de Tom */
+  if (st.etape === "validation") {
+    const k = Math.min(compter("validation").pret, 5);
+    for (let i = 0; i < k; i++) s += `<rect x="${100 - (i % 2) * 2}" y="${70 - i * 4}" width="20" height="4" rx="1" fill="#e8edf3"/>`;
+  }
+  return s + `</svg>`;
+}
+
+/* Affiche toutes les stations et la ligne d’informations. */
+function afficherVillage() {
+  const zone = document.getElementById("stations");
+  zone.innerHTML = "";
+  STATIONS.forEach(st => {
+    const sta = statutStation(st);
+    const d = document.createElement("div");
+    d.className = "station s-" + sta.code;
+    d.innerHTML = dessinerStation(st, sta.code) +
+      `<div class="st-nom">${st.nom}</div><div class="st-etat">${sta.msg}</div>`;
+    zone.appendChild(d);
+  });
+  const heure = new Date().toLocaleTimeString("fr-FR");
+  document.getElementById("infos").innerHTML =
+    (DONNEES.pause ? `<span class="puce pause">⏸ Village en pause</span>` : `<span class="puce">▶ Village actif</span>`) +
+    `<span class="puce">Dernier passage : ${DONNEES.dernier_passage || "aucun pour l’instant"}</span>` +
+    `<span class="puce">Actualisé à ${heure}</span>`;
+}
+
+/* Relit l’état depuis l’API (au départ, puis toutes les 30 s). */
+async function actualiser() {
+  if (!session) return;
+  try {
+    appliquer(await appelerAPI("GET"));
+    document.getElementById("connexion").hidden = true;
+    document.getElementById("appli").hidden = false;
+    afficher();
+  } catch (e) {
+    if (e.message === "acces") deconnecter("Accès refusé : reconnectez-vous avec le bon compte.");
+  }
+}
+
+/* Déconnexion : on vide la session et les données en mémoire. */
+function deconnecter(msg) {
+  session = null; DONNEES = null; ecrireSession(null);
+  document.getElementById("appli").hidden = true;
+  document.getElementById("connexion").hidden = false;
+  document.getElementById("erreur-connexion").textContent = msg || "";
+}
+
+/* Envoie un changement d’état (valider, à refaire) puis rafraîchit. */
+async function changerEtat(notionId, etape, etat) {
+  try { await appelerAPI("POST", { notion_id: notionId, etape, etat }); await actualiser(); }
+  catch (e) { alert("Action impossible : " + (e.message === "acces" ? "accès refusé" : "erreur serveur")); }
+}
+
+/* Met le village en pause ou le relance. */
+async function basculerPause() {
+  try { await appelerAPI("POST", { action: "pause", en_pause: !DONNEES.pause }); await actualiser(); }
+  catch (e) { alert("Action impossible."); }
+}
+
+/* Démarrage : formulaire de connexion, ou reprise de la session de l’onglet. */
+function demarrer() {
+  document.getElementById("form-connexion").addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const err = document.getElementById("erreur-connexion");
+    err.textContent = "Connexion…";
+    try {
+      await seConnecter(document.getElementById("email").value.trim(), document.getElementById("mdp").value);
+      document.getElementById("mdp").value = "";
+      await actualiser();
+      err.textContent = DONNEES ? "" : "Connexion réussie, mais données indisponibles.";
+    } catch (e) { err.textContent = e.message; }
+  });
+  document.getElementById("btn-deco").addEventListener("click", () => deconnecter(""));
+  document.getElementById("btn-pause").addEventListener("click", basculerPause);
+  session = lireSession();
+  if (session) actualiser();
+  setInterval(actualiser, 30000);
+}
+
+/* Libellés lisibles des étapes, dans l’ordre de la chaîne. */
+const LIBELLES = {
+  texte: "Texte rédigé",
+  plan: "Plan validé",
+  controle: "Contrôle fait",
+  voix: "Voix générée",
+  dossier: "Dossier GitHub créé",
+  validation: "Validé par Tom"
+};
+
+/* Points d’expérience : un point par étape franchie. */
+const XP_PAR_ETAPE = 1;
+
+/* Liste des niveaux : recalculée à chaque affichage, une fois les données reçues. */
+let niveaux = [];
+let filtre = "tous";
+
+/* Calcule le nombre d’étapes faites pour une notion. */
+function etapesFaites(id) {
+  const e = DONNEES.etats[id] || {};
+  return DONNEES.etapes.filter(s => e[s] === "fait").length;
+}
+
+/* Met à jour les chiffres du bandeau. */
+function majBandeau() {
+  const total = DONNEES.notions.length;
+  const etapesTotal = total * DONNEES.etapes.length;
+  let faites = 0;
+  DONNEES.notions.forEach(n => faites += etapesFaites(n.id));
+  document.getElementById("s-total").textContent = total;
+  document.getElementById("s-fait").textContent = faites;
+  document.getElementById("s-xp").textContent = faites * XP_PAR_ETAPE;
+  document.getElementById("s-pct").textContent =
+    Math.round(100 * faites / etapesTotal) + " %";
+  afficherVillage();
+}
+
+/* Crée les boutons de filtre par niveau. */
+function construireFiltres() {
+  const zone = document.getElementById("filtres");
+  const choix = ["tous", ...niveaux];
+  zone.innerHTML = "";
+  choix.forEach(c => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = c === "tous" ? "Tous les niveaux" : c;
+    b.setAttribute("aria-pressed", String(filtre === c));
+    b.addEventListener("click", () => { filtre = c; afficher(); });
+    zone.appendChild(b);
+  });
+}
+
+/* Affiche les niveaux, les chapitres et les notions selon le filtre. */
+function afficher() {
+  niveaux = [...new Set(DONNEES.notions.map(n => n.niveau))];
+  construireFiltres();
+  const zone = document.getElementById("carte-niveaux");
+  zone.innerHTML = "";
+  niveaux.filter(n => filtre === "tous" || filtre === n).forEach(niv => {
+    const notionsNiv = DONNEES.notions.filter(n => n.niveau === niv);
+    const etapesNiv = notionsNiv.length * DONNEES.etapes.length;
+    const faitesNiv = notionsNiv.reduce((s, n) => s + etapesFaites(n.id), 0);
+    const pct = etapesNiv ? Math.round(100 * faitesNiv / etapesNiv) : 0;
+
+    const bloc = document.createElement("section");
+    bloc.className = "niveau";
+    bloc.innerHTML =
+      `<h2>${niv} · ${notionsNiv.length} notions</h2>` +
+      `<div class="barre" aria-label="Avancement ${pct} %"><div style="width:${pct}%"></div></div>` +
+      `<p class="xp">${faitesNiv} point(s) sur ${etapesNiv}</p>`;
+
+    /* Regroupe les notions de ce niveau par chapitre. */
+    const chapitres = [...new Set(notionsNiv.map(n => n.chapitre))].sort((a, b) => a - b);
+    chapitres.forEach(c => {
+      const liste = notionsNiv.filter(n => n.chapitre === c);
+      const carte = document.createElement("div");
+      carte.className = "chapitre";
+      carte.innerHTML = `<h3>Chapitre ${c} · ${liste[0].titre_chapitre}</h3>`;
+      const grille = document.createElement("div");
+      grille.className = "notions";
+      liste.forEach(n => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "notion";
+        b.innerHTML = `<div class="nom">${n.notion}</div><div class="pastilles"></div>`;
+        const pastilles = b.querySelector(".pastilles");
+        DONNEES.etapes.forEach(s => {
+          const p = document.createElement("span");
+          const v = DONNEES.etats[n.id][s];
+          p.className = "pastille" + (v && v !== "a-faire" ? " " + (v === "fait" ? "fait" : v) : "");
+          p.title = LIBELLES[s];
+          pastilles.appendChild(p);
+        });
+        b.addEventListener("click", () => ouvrirDetail(n));
+        grille.appendChild(b);
+      });
+      carte.appendChild(grille);
+      bloc.appendChild(carte);
+    });
+    zone.appendChild(bloc);
+  });
+  majBandeau();
+}
+
+/* Ouvre la fiche d’une notion avec la liste de ses étapes. */
+function ouvrirDetail(n) {
+  document.getElementById("detail-titre").textContent = n.niveau + " · " + n.notion;
+  const ol = document.getElementById("detail-etapes");
+  ol.innerHTML = "";
+  DONNEES.etapes.forEach(s => {
+    const li = document.createElement("li");
+    const v = DONNEES.etats[n.id][s];
+    const icone = { "fait": "✔ ", "en-cours": "⏳ ", "en-attente": "⏸ ", "bloque": "✖ " }[v] || "○ ";
+    li.append(icone + LIBELLES[s] + " ");
+    /* Boutons de contrôle : Tom reste maître de chaque étape. */
+    const b1 = document.createElement("button"); b1.type = "button"; b1.className = "mini";
+    b1.textContent = v === "fait" ? "Rouvrir" : "Valider";
+    b1.addEventListener("click", () => { changerEtat(n.id, s, v === "fait" ? "a-faire" : "fait").then(() => ouvrirDetail(n)); });
+    li.append(b1);
+    if (v !== "bloque") {
+      const b2 = document.createElement("button"); b2.type = "button"; b2.className = "mini";
+      b2.textContent = "Bloquer";
+      b2.addEventListener("click", () => { changerEtat(n.id, s, "bloque").then(() => ouvrirDetail(n)); });
+      li.append(b2);
+    }
+    ol.appendChild(li);
+  });
+  document.getElementById("detail").classList.add("ouvert");
+}
+
+document.getElementById("fermer").addEventListener("click", () => {
+  document.getElementById("detail").classList.remove("ouvert");
+});
+
+demarrer();
+</script>
+</body>
+</html>
