@@ -144,6 +144,12 @@
   .message { background: #fff; border-radius: 12px; padding: 10px 12px; border-left: 5px solid var(--attente); box-shadow: var(--ombre); display: grid; gap: 3px; text-align: left; width: 100%; border-top: 0; border-right: 0; border-bottom: 0; }
   .message.alerte { border-left-color: var(--bloque); } .message.action { border-left-color: var(--cours); } .message.lu { opacity: .55; }
   .message small { color: var(--discret); }
+  /* Musiques */
+  .musique { background: #fff; border-radius: 14px; box-shadow: var(--ombre); padding: 10px 12px; display: grid; gap: 8px; }
+  .musique .ligne { align-items: center; justify-content: space-between; flex-wrap: nowrap; }
+  .musique b { overflow-wrap: anywhere; }
+  .btn.rouge { background: #f3dcdc; color: #8c2f2f; padding: 7px 12px; font-size: .85rem; }
+  select { font: inherit; color: var(--texte); background: #fff; border: 1.5px solid var(--trait); border-radius: 12px; padding: 11px; width: 100%; }
   .pied { text-align: center; color: var(--discret); font-size: .8rem; margin-top: 24px; }
   .pied button { background: none; border: 0; text-decoration: underline; color: inherit; }
 </style>
@@ -178,11 +184,13 @@
       <button data-vue="accueil" class="actif"><span>🏠</span>Accueil</button>
       <button data-vue="notions"><span>🌳</span>Notions</button>
       <button data-vue="galerie"><span>🎬</span>Vidéos</button>
+      <button data-vue="musiques"><span>🎵</span>Musiques</button>
     </nav>
   <main>
     <section id="v-accueil"></section>
     <section id="v-notions" hidden></section>
     <section id="v-galerie" hidden></section>
+    <section id="v-musiques" hidden></section>
     <p class="pied">Conçu par Tom Rougeaud · <button id="btn-apropos">À propos et confidentialité</button></p>
   </main>
 </div>
@@ -274,7 +282,7 @@ async function actualiser() {
     const etats = {}, maj = {};
     j.notions.forEach(n => { etats[n.id] = {}; ETAPES.forEach(s => etats[n.id][s] = "a-faire"); });
     j.etats.forEach(l => { if (etats[l.notion_id]) { etats[l.notion_id][l.etape] = l.etat; maj[l.notion_id + "|" + l.etape] = l.maj; } });
-    D = { notions: j.notions, etats, maj, pilote: new Set(j.pilote || []), videos: j.videos || [], notifs: j.notifications || [],
+    D = { notions: j.notions, etats, maj, pilote: new Set(j.pilote || []), videos: j.videos || [], musiques: j.musiques || [], notifs: j.notifications || [],
           pause: !!j.en_pause, passage: j.dernier_passage ? new Date(j.dernier_passage).toLocaleString("fr-FR") : "" };
     $("connexion").hidden = true; $("appli").hidden = false;
     dessiner();
@@ -325,7 +333,7 @@ function dessiner() {
   const btn = $("btn-pause"); btn.textContent = D.pause ? "▶ Reprendre" : "⏸ Pause"; btn.classList.toggle("pause", D.pause);
   const nonLus = D.notifs.filter(m => !m.lu).length;
   $("nb-messages").hidden = !nonLus; $("nb-messages").textContent = nonLus;
-  dessinerAccueil(); dessinerNotions(); dessinerGalerie();
+  dessinerAccueil(); dessinerNotions(); dessinerGalerie(); dessinerMusiques(false);
   document.querySelectorAll("main section").forEach(s => s.hidden = s.id !== "v-" + vue);
   document.querySelectorAll("#nav button").forEach(b => b.classList.toggle("actif", b.dataset.vue === vue));
 }
@@ -386,6 +394,27 @@ function dessinerGalerie() {
     : '<div class="vide-msg carte">🎬<br>Aucune vidéo terminée pour l’instant.<br>Les premières arrivent dès que le robot de montage a travaillé.</div>';
 }
 
+/* --- Musiques : bibliothèque de Tom (ajout, écoute, retrait) ---
+   Redessinée seulement si la liste change, pour ne pas couper une écoute ni vider le formulaire. */
+let signatureMus = "";
+function dessinerMusiques(force) {
+  const sig = D.musiques.map(m => m.id).join(",");
+  if (!force && sig === signatureMus && $("v-musiques").innerHTML) return;
+  signatureMus = sig;
+  const liste = D.musiques.map(m => '<div class="musique"><div class="ligne"><b>🎵 ' + e(m.nom) + '</b><button class="btn rouge" data-musique-sup="' + m.id + '">Retirer</button></div>' +
+    (m.url ? '<audio controls preload="none" src="' + e(m.url) + '"></audio>' : "") + "</div>").join("");
+  $("v-musiques").innerHTML =
+    '<div class="carte" style="display:grid;gap:10px"><h2 style="font-size:1rem">Ajouter une musique</h2>' +
+    '<p class="msg">Fichier MP3, M4A ou WAV (50 Mo maximum). Elle sera mixée sous la voix, en boucle si elle est plus courte que la vidéo.</p>' +
+    '<input id="mus-nom" type="text" maxlength="80" placeholder="Nom de la musique" autocomplete="off">' +
+    '<input id="mus-fichier" type="file" accept="audio/*,.mp3,.m4a,.wav" autocomplete="off">' +
+    '<div class="ligne"><button class="btn" id="btn-mus-ajouter">Ajouter à la bibliothèque</button></div><div class="msg" id="mus-msg"></div></div>' +
+    '<h2 class="titre">Ma bibliothèque <small>(' + D.musiques.length + ')</small></h2>' +
+    (liste || '<div class="vide-msg carte">Aucune musique ajoutée.<br>Les vidéos utilisent pour l’instant la musique de secours du robot.</div>') +
+    (D.musiques.length ? '<h2 class="titre">Appliquer aux vidéos</h2><div class="carte" style="display:grid;gap:10px"><p class="msg">Par défaut, chaque notion reçoit une de tes musiques (toujours la même pour une même notion). Tu peux en choisir une autre dans la fiche d’une notion. Pour refaire les 10 vidéos pilotes avec ta bibliothèque :</p>' +
+      '<div class="ligne"><button class="btn" id="btn-remonter-pilotes">↻ Remonter les 10 pilotes avec la musique</button></div><div class="msg" id="rem-msg"></div></div>' : "");
+}
+
 /* ============================================================
    PANNEAU DE DÉTAIL D’UNE NOTION
    ============================================================ */
@@ -400,7 +429,7 @@ async function ouvrirNotion(id) {
     const r = await api("GET", null, "?notion_id=" + encodeURIComponent(id));
     if (!FICHE || FICHE.id !== id) return;
     r.contenus.forEach(c => FICHE.valeurs[c.type] = c.contenu);
-    FICHE.voix_url = r.voix_url; FICHE.video_url = r.video_url;
+    FICHE.voix_url = r.voix_url; FICHE.video_url = r.video_url; FICHE.musique = r.musique_choix || "auto";
     dessinerPanneau();
   } catch (x) { if (FICHE) $("p-msg").textContent = "Contenu indisponible pour l’instant."; }
 }
@@ -430,6 +459,11 @@ function dessinerPanneau() {
     corps = FICHE.video_url
       ? '<video controls playsinline src="' + e(FICHE.video_url) + '"></video><div class="liens"><a class="btn sec" style="text-align:center;text-decoration:none" target="_blank" rel="noopener" href="' + e(FICHE.video_url) + '">Ouvrir dans un onglet</a></div>'
       : '<p class="vide-msg">La vidéo n’est pas encore montée.</p>';
+    /* Choix de la musique de cette notion, puis nouveau montage. */
+    const opts = '<option value="auto"' + (FICHE.musique === "auto" ? " selected" : "") + '>Automatique (bibliothèque)</option><option value="aucune"' + (FICHE.musique === "aucune" ? " selected" : "") + '>Sans musique</option>' +
+      D.musiques.map(m => '<option value="' + m.id + '"' + (String(FICHE.musique) === String(m.id) ? " selected" : "") + ">" + e(m.nom) + "</option>").join("");
+    corps += '<div class="carte" style="display:grid;gap:8px"><b>🎵 Musique de cette vidéo</b><select id="sel-musique" autocomplete="off">' + opts + '</select>' +
+      '<div class="ligne"><button class="btn sec" id="btn-remonter">↻ Remonter la vidéo avec ce choix</button></div></div>';
   } else {
     corps = '<p class="vide-msg">' + (st[onglet] === "fait" ? "Étape terminée ✔" : "Étape pas encore faite.") + "</p>";
   }
@@ -488,11 +522,47 @@ async function sauver() {
   catch (x) { $("p-msg").textContent = "Enregistrement impossible."; }
 }
 
+/* Ajoute une musique : adresse d’envoi demandée à l’API, puis envoi direct du fichier. */
+async function ajouterMusique() {
+  const msg = $("mus-msg"), f = $("mus-fichier").files[0];
+  if (!f) { msg.textContent = "Choisissez d’abord un fichier."; return; }
+  const ext = (f.name.split(".").pop() || "").toLowerCase();
+  if (!["mp3", "m4a", "wav"].includes(ext)) { msg.textContent = "Format accepté : MP3, M4A ou WAV."; return; }
+  if (f.size > 50 * 1024 * 1024) { msg.textContent = "Fichier trop lourd (50 Mo maximum)."; return; }
+  const nom = ($("mus-nom").value.trim() || f.name.replace(/\.[^.]+$/, "")).slice(0, 80);
+  msg.textContent = "Envoi en cours… ne fermez pas la page.";
+  let id = null;
+  try {
+    const r = await api("POST", { action: "musique_televerser", nom, extension: ext }); id = r.id;
+    const fd = new FormData(); fd.append("cacheControl", "3600"); fd.append("", f);
+    const up = await fetch(r.url, { method: "PUT", body: fd, headers: { "x-upsert": "true", "apikey": CLE_PUBLIQUE } });
+    if (!up.ok) throw new Error("envoi");
+    await actualiser(); dessinerMusiques(true);
+    $("mus-msg").textContent = "Musique ajoutée ✔";
+  } catch (x) {
+    if (id !== null) { try { await api("POST", { action: "musique_supprimer", id }); } catch (y) { /* nettoyage impossible : ignoré */ } }
+    msg.textContent = "Envoi impossible : vérifiez le format et le poids du fichier.";
+  }
+}
+async function retirerMusique(id) {
+  if (!window.confirm("Retirer cette musique de la bibliothèque ?")) return;
+  try { await api("POST", { action: "musique_supprimer", id }); await actualiser(); dessinerMusiques(true); } catch (x) { $("mus-msg").textContent = "Retrait impossible."; }
+}
+/* Remet en montage les vidéos pilotes : le robot les refait avec la bibliothèque de musiques. */
+async function remonterPilotes() {
+  const ids = [...D.pilote];
+  if (!window.confirm("Refaire les " + ids.length + " vidéos pilotes avec la musique ?\nLe robot les remonte (environ 5 minutes chacune).")) return;
+  $("rem-msg").textContent = "Envoi des demandes…";
+  try { for (const id of ids) await api("POST", { notion_id: id, etape: "video", etat: "a-faire" }); await actualiser(); $("rem-msg").textContent = ids.length + " vidéos remises en montage. Revenez dans l’onglet Vidéos dans une heure."; }
+  catch (x) { $("rem-msg").textContent = "Action impossible."; }
+}
+
 /* ============================================================
    ÉVÉNEMENTS (un seul écouteur global, par délégation)
    ============================================================ */
 document.addEventListener("click", async ev => {
   const t = ev.target.closest("button, a, summary"); if (!t) return;
+  if (t.dataset.musiqueSup) { retirerMusique(Number(t.dataset.musiqueSup)); return; }
   if (t.dataset.vue) { vue = t.dataset.vue; dessiner(); window.scrollTo(0, 0); return; }
   if (t.dataset.niveau) { niveauChoisi = t.dataset.niveau; vue = "notions"; dessiner(); window.scrollTo(0, 0); return; }
   if (t.dataset.niveauFiltre) { niveauChoisi = t.dataset.niveauFiltre; dessinerNotions(); return; }
@@ -508,11 +578,19 @@ document.addEventListener("click", async ev => {
     case "btn-deco": deconnecter(""); break;
     case "btn-sauver": sauver(); break;
     case "btn-voix": genererVoix(); break;
+    case "btn-mus-ajouter": ajouterMusique(); break;
+    case "btn-remonter-pilotes": remonterPilotes(); break;
+    case "btn-remonter": changerEtat(FICHE.id, "video", "a-faire"); break;
     case "btn-valider": changerEtat(FICHE.id, FICHE.onglet, "fait"); break;
     case "btn-refaire": changerEtat(FICHE.id, FICHE.onglet, "a-faire"); break;
   }
 });
 $("voile").addEventListener("click", fermerPanneau);
+document.addEventListener("change", async ev => {
+  if (ev.target.id !== "sel-musique" || !FICHE) return;
+  try { await api("POST", { action: "musique_choisir", notion_id: FICHE.id, musique: ev.target.value }); FICHE.musique = ev.target.value; $("p-msg").textContent = "Choix enregistré. Touchez « Remonter » pour refaire la vidéo."; }
+  catch (x) { $("p-msg").textContent = "Choix impossible."; }
+});
 /* On retient les chapitres ouverts pour ne pas les refermer au rafraîchissement. */
 document.addEventListener("toggle", ev => { const d = ev.target; if (d.dataset && d.dataset.cle) { d.open ? ouvertsChap.add(d.dataset.cle) : ouvertsChap.delete(d.dataset.cle); } }, true);
 
